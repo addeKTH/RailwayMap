@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org https://addekth.goatcounter.com; font-src 'self'; connect-src 'self' data: blob: https://tile.openstreetmap.org https://addekth.goatcounter.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="origin">
+<title>Järnvägsbroar</title>
+<!--
+  Maps_railway ver2: svenska järnvägsbroar (BaTMan + BIS) på en offline-karta.
+  Startdata läses av load.js ur data/banor.json (karta, järnvägsnät, km-tal, driftplatser, banor) och data/broar_jvg_bas.json (bdl, km, namn, läge, längd), som öppnas vid start; en annan datafil öppnas med filväljare. Kräver den lokala servern (starta.cmd). Bara symbolen Online hämtar
+  något från nätet: bakgrundskartan från tile.openstreetmap.org (OSM:s rutpolicy: Referer krävs, därför
+  referrer "origin"; från file:// skickas ingen Referer och OSM kan då spärra rutorna).
+  Öppnas direkt från fil (dubbelklick) eller via lokal server; bara vanliga skript (scripts/bygg_ver2_klassisk.py).
+  Publicerad 2026-12-08 på GitHub Pages som addeKTH/RailwayMap (https://addekth.github.io/RailwayMap/), utan
+  data/broar_jvg_tot.json och data/broar_jvg.xlsx; besöksräkning med GoatCounter (count.js, lokal kopia).
+  Andreas Andersson, 2026-12-04 (assisted by Claude)
+-->
+<link rel="stylesheet" href="lib/maplibre-gl-6.20.0/maplibre-gl.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="top">
+  <div id="bar">
+    <div class="sym" id="sData" style="left:11px"></div>
+    <div class="sym" id="sOnline" style="left:49px"></div>
+    <div class="sym" id="sRst" style="left:87px"></div>
+    <div class="sym" id="sZAll" style="left:135px"></div>
+    <div class="sym" id="sZSel" style="left:173px"></div>
+    <div class="sym" id="sZBox" style="left:211px"></div>
+    <div class="sym" id="sNjdb" style="left:259px"></div>
+    <div class="sym" id="sGmaps" style="left:297px"></div>
+    <div class="sym" id="sSv" style="left:335px"></div>
+    <div class="sym" id="sPrint" style="left:383px"></div>
+    <input type="file" id="fData" accept=".json,application/json" hidden>
+    <div id="msg"></div>
+  </div>
+  <div id="symtip"></div>
+</div>
+<div id="main">
+  <div id="left" class="listmin">
+    <div id="strip" title="Visa filter och brolista"><div class="pin" id="pinOut"></div><span>Filter och broar</span></div>
+    <div id="filters">
+    <details class="sec" open><summary>Banor<span class="pin" id="pinIn" title="Fäll in filter och brolista till vänster"></span></summary>
+      <div class="row" title="Trafikverkets banor (trafikverket.se, Sveriges järnvägsnät); val fyller i bandelarna och visar uppgifter om banan till höger"><label for="iBana">Bana</label><select id="iBana"><option value="">Alla</option></select></div>
+      <div class="row"><label for="iBdl">Bandel</label><input class="f w" id="iBdl" maxlength="200" spellcheck="false" title="Nummer åtskilda med mellanslag eller ;  a:b eller a:s:b ger en serie"></div>
+      <label class="chk" title="Broarna i kartan (filtret och listan påverkas inte); Inlandsbanans broar (förvaltare Inlandsbanan AB enligt NJDB) grå"><input type="checkbox" id="iBro">Järnvägsbroar</label>
+      <label class="chk" title="En linje per bana ur OpenStreetMap: huvudspår, dubbel- och flerspår som mittlinje; röd där NJDB anger Trafikverket som infrastrukturförvaltare, grå för övriga förvaltare; syns på alla zoomnivåer"><input type="checkbox" id="iLinje" checked>Järnvägsnät</label>
+      <label class="chk" title="Järnvägsnätet färgat efter linjeklass (NJDB Linjekategori: största axellast och metervikt); ersätter den röda/grå linjen"><input type="checkbox" id="iLk">Linjeklasser</label>
+      <label class="chk" title="Järnvägsnätet färgat efter spänningsfri temperatur (°C) ur NJDB, medelvärde av spåren intill varandra, avrundat till hela grader; ersätter den röda/grå linjen"><input type="checkbox" id="iNt">Spänningsfri temperatur</label>
+      <label class="chk" title="Järnvägsnätet färgat efter största tillåtna hastighet (NJDB, högsta på sträckan där flera spår eller riktningar ligger intill varandra); ersätter den röda/grå linjen och linjeklasserna"><input type="checkbox" id="iSth">STH</label>
+      <div class="row" title="Tågtyp för STH-färgen"><label for="iSthTyp">STH för</label><select id="iSthTyp">
+        <option value="0" selected>A-tåg</option><option value="1">B-tåg</option><option value="2">C-tåg</option><option value="3">S-tåg</option></select></div>
+    </details>
+    <details class="sec"><summary>Karta</summary>
+      <label class="chk"><input type="checkbox" id="iOrt" checked>Ortnamn</label>
+      <label class="chk" title="Knr vid de broar som visas (filtret), även utzoomat; överlappande etiketter faller bort. Från zoom 12 visas knr alltid, från zoom 13 med namnet"><input type="checkbox" id="iKnr">Knr</label>
+      <label class="chk" title="Km-tavlor ur BIS, kompletterade med NJDB Kilometertal där BIS saknar tavlor; var 10:e km från zoom 9, alla från zoom 11"><input type="checkbox" id="iKm">Km-tal</label>
+      <label class="chk" title="Öppna driftplatser ur NJDB (Plats, platsmitt): stora från zoom 6, alla från zoom 8"><input type="checkbox" id="iSta" checked>Driftplatser</label>
+      <div class="row"><label for="iStaTxt">Driftplats visas med</label><select id="iStaTxt">
+        <option value="t">Hela namnet</option><option value="a" selected>Förkortning</option></select></div>
+      <div class="row" title="Namn eller förkortning (signatur); Enter eller val i listan zoomar dit"><label for="iSok">Sök driftplats</label><input class="f w" id="iSok" maxlength="200" spellcheck="false" autocomplete="off" list="lSok"></div>
+      <datalist id="lSok"></datalist>
+    </details>
+    <details class="sec"><summary>Bro</summary>
+      <div class="row"><label for="iText">Namn eller knr</label><input class="f w" id="iText" maxlength="200" spellcheck="false"></div>
+      <div class="row"><label for="iType">Konstruktionstyp</label><select id="iType"></select></div>
+      <div class="row"><label for="iMat">Material</label><select id="iMat"></select></div>
+      <div class="row"><label for="iColor">Färg efter</label><select id="iColor">
+        <option value="one" selected>Alla lika (blå)</option><option value="mat">Material</option><option value="typ">Konstruktionstyp</option>
+        <option value="year">Byggår</option><option value="span">Största spännvidd</option></select></div>
+      <div class="row" title="Brons km-tal (BIS bromitt) inom intervallet, t.ex. 136+500 eller 136.5 (km); kombineras med Bandel under Banor"><label>Km</label><input class="f n" id="iK0" maxlength="200"> till <input class="f n" id="iK1" maxlength="200"></div>
+      <div class="row"><label>Största spv (m)</label><input class="f n" id="iS0" maxlength="200"> till <input class="f n" id="iS1" maxlength="200"></div>
+      <div class="row"><label>Längd (m)</label><input class="f n" id="iL0" maxlength="200"> till <input class="f n" id="iL1" maxlength="200"></div>
+      <div class="row"><label>Byggår</label><input class="f n" id="iY0" maxlength="200"> till <input class="f n" id="iY1" maxlength="200"></div>
+      <div class="row" title="Högsta STH A-tåg (BIS) på sträckor som överlappar bron"><label>STH A (km/h)</label><input class="f n" id="iV0" maxlength="200"> till <input class="f n" id="iV1" maxlength="200"></div>
+      <label class="chk" title="Broar med minst en BIS dilatationsanordning inom brons km-intervall"><input type="checkbox" id="iDil">Endast broar med dilatationsanordning</label>
+      <label class="chk" title="Järnvägsbroar med status Under projektering i BaTMan (sökning 2026-12-07); utan kryss visas de med de övriga"><input type="checkbox" id="iProj">Endast broar under projektering</label>
+    </details>
+      <div id="count" title="Visa eller dölj brolistan">Broar</div>
+    </div>
+    <div id="list"></div>
+  </div>
+  <div class="grip" id="gripL" title="Dra för att ändra bredden"></div>
+  <div id="mapwrap">
+    <div id="map"></div>
+    <div id="legend"></div>
+    <div id="tip"></div>
+  </div>
+  <div class="grip" id="gripR" title="Dra för att ändra bredden"></div>
+  <div id="info"></div>
+</div>
+<div id="foot"><span>Senast ändrad 2026-12-08.</span> <span class="disclaimer">Kartan och järnvägsuppgifterna bygger på öppna data (Trafikverkets NJDB, © OpenStreetMap-bidragsgivare, Protomaps), som kan vara ofullständiga eller inaktuella. Street View-ikonen: Freepik, flaticon.com. Tillhandahålls i befintligt skick utan garantier; uppgifterna ska kontrolleras mot gällande underlag av användaren, och författaren ansvarar inte för hur de används.</span></div>
+<script src="lib/pmtiles-4.5.0/pmtiles.js"></script>
+<script src="lib/basemaps-5.7.2/basemaps.js"></script>
+<script src="lib/maplibre-gl-6.20.0/maplibre-gl-classic.js"></script>
+<script src="lib/maplibre-gl-6.20.0/maplibre-gl-worker-src.js"></script>
+<script src="assets/assets.js"></script>
+<script src="load.js"></script>
+<script data-goatcounter="https://addekth.goatcounter.com/count" async src="count.js"></script>
+</body>
+</html>
